@@ -1,0 +1,435 @@
+{#
+/**
+ * @file
+ * Theme override to display a node.
+ *
+ * Available variables:
+ * - node: The node entity with limited access to object properties and methods.
+ *   Only method names starting with "get", "has", or "is" and a few common
+ *   methods such as "id", "label", and "bundle" are available. For example:
+ *   - node.getCreatedTime() will return the node creation timestamp.
+ *   - node.hasField('field_example') returns TRUE if the node bundle includes
+ *     field_example. (This does not indicate the presence of a value in this
+ *     field.)
+ *   - node.isPublished() will return whether the node is published or not.
+ *   Calling other methods, such as node.delete(), will result in an exception.
+ *   See \Drupal\node\Entity\Node for a full list of public properties and
+ *   methods for the node object.
+ * - label: The title of the node.
+ * - content: All node items. Use {{ content }} to print them all,
+ *   or print a subset such as {{ content.field_example }}. Use
+ *   {{ content|without('field_example') }} to temporarily suppress the printing
+ *   of a given child element.
+ * - author_picture: The node author user entity, rendered using the "compact"
+ *   view mode.
+ * - metadata: Metadata for this node.
+ * - date: Themed creation date field.
+ * - author_name: Themed author name field.
+ * - url: Direct URL of the current node.
+ * - display_submitted: Whether submission information should be displayed.
+ * - attributes: HTML attributes for the containing element.
+ *   The attributes.class element may contain one or more of the following
+ *   classes:
+ *   - node: The current template type (also known as a "theming hook").
+ *   - node--type-[type]: The current node type. For example, if the node is an
+ *     "Article" it would result in "node--type-article". Note that the machine
+ *     name will often be in a short form of the human readable label.
+ *   - node--view-mode-[view_mode]: The View Mode of the node; for example, a
+ *     teaser would result in: "node--view-mode-teaser", and
+ *     full: "node--view-mode-full".
+ *   The following are controlled through the node publishing options.
+ *   - node--promoted: Appears on nodes promoted to the front page.
+ *   - node--sticky: Appears on nodes ordered above other non-sticky nodes in
+ *     teaser listings.
+ *   - node--unpublished: Appears on unpublished nodes visible only to site
+ *     admins.
+ * - title_attributes: Same as attributes, except applied to the main title
+ *   tag that appears in the template.
+ * - content_attributes: Same as attributes, except applied to the main
+ *   content tag that appears in the template.
+ * - author_attributes: Same as attributes, except applied to the author of
+ *   the node tag that appears in the template.
+ * - title_prefix: Additional output populated by modules, intended to be
+ *   displayed in front of the main title tag that appears in the template.
+ * - title_suffix: Additional output populated by modules, intended to be
+ *   displayed after the main title tag that appears in the template.
+ * - view_mode: View mode; for example, "teaser" or "full".
+ * - teaser: Flag for the teaser state. Will be true if view_mode is 'teaser'.
+ * - page: Flag for the full page state. Will be true if view_mode is 'full'.
+ * - readmore: Flag for more state. Will be true if the teaser content of the
+ *   node cannot hold the main body content.
+ * - logged_in: Flag for authenticated user status. Will be true when the
+ *   current user is a logged-in member.
+ * - is_admin: Flag for admin user status. Will be true when the current user
+ *   is an administrator.
+ *
+ * @see template_preprocess_node()
+ *
+ * @ingroup themeable
+ */
+#}
+{{ attach_library('urone/module--full--sample-listing-page') }}
+
+{%
+  set classes = [
+  'taxonomy-term',
+  'vocabulary-' ~ term.bundle|clean_class,
+  'catalog-listing'
+]
+%}
+<section id="block-urone-breadcrumbs" class="settings-tray-editable block block-system block-system-breadcrumb-block" data-drupal-settingstray="editable" data-entity-id="system_breadcrumb_block" data-entity-type="block">
+  <div class="block__content block-system-breadcrumb-block__content">
+    <nav class="breadcrumb" role="navigation" aria-labelledby="system-breadcrumb">
+      <h2 id="system-breadcrumb" class="visually-hidden">Breadcrumb</h2>
+      <ol>
+        <li>
+          <a href="/sales/equipment">sample Equipment</a>
+        </li>
+        <li>{{ make_name }}</li>
+      </ol>
+    </nav>
+  </div>
+</section>
+<section id="sample-catalog-listing"{{ attributes.addClass(classes) }}>
+  <aside class="equipment-listing--siderail nested-navigation">
+    <sample-equipment-location-wrapper></sample-equipment-location-wrapper>
+    <distance-filter></distance-filter>
+    <div id="filter-sort-buttons" class="filter-sort-buttons">
+      <button class="filters__button">{{ "Filters"|t }}</button>
+    </div>
+    <div class="equipment-listing--siderail-wrapper">
+      {{ sample_nav_block_full }}
+       <div class="filter-panel">
+        <price-filter></price-filter>
+      </div>
+      <div class="filter-panel">
+        <div class="filter-panel__label">
+          <h5>{{ "Models"|t }}</h5>
+          <button class="collapse__paragraph collapse-toggle collapsed" aria-label="Expand" aria-expanded="false" data-target=".model__collapse">
+            <span>{{ "Expand"|t }}</span>
+          </button>
+        </div>
+        <div class="filter-panel__content-container model__collapse hidden">
+          <div class="filter-panel__content">
+            {% set currentPath = app.reqsamplet.pathinfo ~ '?' %}
+            {% set modelNumber = 0 %}
+            {% if params %}
+              {% for key,param in params %}
+                {% if (key != 'page') and (key != 'model') %}
+                  {% set currentPath = currentPath ~ key ~ '=' ~ param ~ '&' %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {% for key,value in models_list %}
+              {% set modelNumber = modelNumber + 1 %}
+              {% set checked = '' %}
+              {% set encoded_key = key|replace({ (' & '): ' + '}) %}
+              {% if key in params['model'] or encoded_key in params['model'] %}
+                {% set checked = 'checked' %}
+                {% set isolate_model = params['model']|split(',') %}
+                {% set isolate_model = isolate_model|filter(v => v != value['param'])|join(',') %}
+              {% elseif params['model'] %}
+                {% set isolate_model = params['model'] ~ ',' ~ value['param'] %}
+              {% else %}
+                {% set isolate_model = value['param'] %}
+              {% endif %}
+              {% if isolate_model is empty %}
+                <div class="form-item--checkbox__item form-type-checkbox" {% if modelNumber > 3 %} aria-hidden="true" {% endif %}>
+                  <a href="{{ currentPath }}">
+                    <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="model{{ modelNumber }}" name="model{{ modelNumber }}" {{ checked }}>
+                    <label for="model{{ modelNumber }}" class="labelClass">{{ key }} ({{ value['count'] }})</label>
+                  </a>
+                </div>
+              {% else %}
+                <div class="form-item--checkbox__item form-type-checkbox" {% if modelNumber > 3 %} aria-hidden="true" {% endif %}>
+                  <a href="{{ currentPath ~ 'model=' ~ isolate_model }}">
+                    <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="model{{modelNumber }}" name="model{{ modelNumber }}" {{ checked }}>
+                    <label for="model{{ modelNumber }}" class="labelClass">{{ key }} <span>({{ value['count'] }})</span></label>
+                  </a>
+                </div>
+              {% endif %}
+            {% endfor %}
+            {% if modelNumber > 3 %}
+              <button class="navigation-panel__view-more-toggle js__filter-view-more-toggle view-more" aria-label="View More" aria-expanded="false">{{ "View More"|t }}</button>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="filter-panel">
+        <div class="filter-panel__label">
+          <h5>{{ "Model Year"|t }}</h5>
+          <button class="collapse__paragraph collapse-toggle collapsed" aria-label="Expand" aria-expanded="false" data-target=".year__collapse">
+            <span>{{ "Expand"|t }}</span>
+          </button>
+        </div>
+        <div class="filter-panel__content-container year__collapse hidden">
+          <div class="filter-panel__content">
+            {% set currentPath = app.reqsamplet.pathinfo ~ '?' %}
+            {% set yearNumber = 0 %}
+            {% if params %}
+              {% for key,param in params %}
+                {% if (key != 'page') and (key != 'year') %}
+                  {% set currentPath = currentPath ~ key ~ '=' ~ param ~ '&' %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {% for key,count in years_list %}
+              {% set yearNumber = yearNumber + 1 %}
+              {% set checked = '' %}
+              {% if key in params['year'] %}
+                {% set checked = 'checked' %}
+                {% set isolate_year = params['year']|split(',') %}
+                {% set isolate_year = isolate_year|filter(v => v != key)|join(',') %}
+              {% elseif params['year'] %}
+                {% set isolate_year = params['year'] ~ ',' ~ key %}
+              {% else %}
+                {% set isolate_year = key %}
+              {% endif %}
+              {% if isolate_year is empty %}
+                <div class="form-item--checkbox__item form-type-checkbox" {% if yearNumber > 3 %} aria-hidden="true" {% endif %}>
+                  <a href="{{ currentPath }}">
+                    <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="year{{ yearNumber }}" name="year{{ yearNumber }}" {{ checked }}>
+                    <label for="year{{ yearNumber }}" class="labelClass">{{ key }} ({{ count }})</label>
+                  </a>
+                </div>
+              {% else %}
+                <div class="form-item--checkbox__item form-type-checkbox" {% if yearNumber > 3 %} aria-hidden="true" {% endif %}>
+                  <a href="{{ currentPath ~ 'year=' ~ isolate_year }}">
+                    <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="year{{ yearNumber }}" name="year{{ yearNumber }}" {{ checked }}>
+                    <label for="year{{ yearNumber }}" class="labelClass">{{ key }} ({{ count }})</label>
+                  </a>
+                </div>
+              {% endif %}
+            {% endfor %}
+            {% if yearNumber > 3 %}
+              <button class="navigation-panel__view-more-toggle js__filter-view-more-toggle view-more" aria-label="View More" aria-expanded="false">View More</button>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="filter-panel">
+        <div class="filter-panel__label">
+          <h5>{{ "Feature Codes"|t }}</h5>
+          <button class="collapse__paragraph collapse-toggle collapsed" aria-label="Expand" aria-expanded="false" data-target=".feature-codes__collapse">
+            <span>{{ "Expand"|t }}</span>
+          </button>
+        </div>
+        <div class="filter-panel__content-container feature-codes__collapse hidden">
+          <div class="filter-panel__content">
+            {% set currentPath = app.reqsamplet.pathinfo ~ '?' %}
+            {% set featureCodesNumber = 0 %}
+            {% if params %}
+              {% for key,param in params %}
+                {% if (key != 'page') and (key != 'featureCodes') %}
+                  {% set currentPath = currentPath ~ key ~ '=' ~ param ~ '&' %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {% for key,value in featureCodes_list %}
+              {% set featureCodesNumber = featureCodesNumber + 1 %}
+              {% set checked = '' %}
+              {% set encoded_key = key|replace({ (' & '): ' + '}) %}
+              {% if key in params['featureCodes'] or encoded_key in params['featureCodes'] %}
+                {% set checked = 'checked' %}
+                {% set isolate_featureCodes = params['featureCodes']|split(',') %}
+                {% set isolate_featureCodes = isolate_featureCodes|filter(v => v != value['param'])|join(',') %}
+              {% elseif params['featureCodes'] %}
+                {% set isolate_featureCodes = params['featureCodes'] ~ ',' ~ value['param'] %}
+              {% else %}
+                {% set isolate_featureCodes = value['param'] %}
+              {% endif %}
+              {% if isolate_featureCodes is empty %}
+                <div class="form-item--checkbox__item form-type-checkbox" {% if featureCodesNumber > 3 %} aria-hidden="true" {% endif %}>
+                  <a href="{{ currentPath }}">
+                    <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="featureCodes{{ featureCodesNumber }}" name="featureCodes{{ featureCodesNumber }}" {{ checked }}>
+                    <label for="featureCodes{{ featureCodesNumber }}" class="labelClass">{{ key }}</label>
+                  </a>
+                </div>
+              {% else %}
+                <div class="form-item--checkbox__item form-type-checkbox" {% if featureCodesNumber > 3 %} aria-hidden="true" {% endif %}>
+                  <a href="{{ currentPath ~ 'featureCodes=' ~ isolate_featureCodes }}">
+                    <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="featureCodes{{ featureCodesNumber }}" name="featureCodes{{ featureCodesNumber }}" {{ checked }}>
+                    <label for="featureCodes{{ featureCodesNumber }}" class="labelClass">{{ key }}</label>
+                  </a>
+                </div>
+              {% endif %}
+            {% endfor %}
+            {% if featureCodesNumber > 3 %}
+              <button class="navigation-panel__view-more-toggle js__filter-view-more-toggle view-more" aria-label="View More" aria-expanded="false">{{ "View More"|t }}</button>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="filter-panel">
+        <div class="filter-panel__label">
+          <h5>{{ "Filters"|t }}</h5>
+          <button class="collapse__paragraph collapse-toggle" aria-label="Collapse" aria-expanded="true" data-target=".filter__collapse">
+            <span>{{ "Collapse"|t }}</span>
+          </button>
+        </div>
+        <div class="filter-panel__content-container filter__collapse">
+          <div class="filter-panel__content">
+            {% set filterNumber = 0 %}
+            {% set currentPath = app.reqsamplet.pathinfo ~ '?' %}
+            {% if params %}
+              {% for key,param in params %}
+                {% if (key != 'page') and (key != 'filter') %}
+                  {% set currentPath = currentPath ~ key ~ '=' ~ param ~ '&' %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {% for key,filter in filter_list %}
+              {% set filterNumber = filterNumber + 1 %}
+              <fieldset label="equipmentAttributes{{ filterNumber }}">
+                <legend>{{ key }}</legend>
+                {% set checkboxNumber = 0 %}
+                {% for key,filter_item in filter %}
+                  {% set checkboxNumber = checkboxNumber + 1 %}
+                  {% set checked = '' %}
+                  {% set encoded_key = key|replace({ (' & '): ' + '}) %}
+                  {% if key in params['filter'] or encoded_key in params['filter'] %}
+                    {% set checked = 'checked' %}
+                    {% set isolate_filter = params['filter']|split('*') %}
+                    {% set isolate_filter = isolate_filter|filter(v => v != filter_item['param'])|join('*') %}
+                  {% elseif params['filter'] %}
+                    {% set isolate_filter = params['filter'] ~ '*' ~ filter_item['param'] %}
+                  {% else %}
+                    {% set isolate_filter = filter_item['param'] %}
+                  {% endif %}
+
+                  {% if isolate_filter is empty %}
+                    <div class="form-item--checkbox__item form-type-checkbox">
+                      <a href="{{ currentPath }}">
+                        <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="filter{{filterNumber}}-{{checkboxNumber}}" name="filter{{filterNumber}}-{{checkboxNumber}}" {{ checked }}>
+                        <label for="filter{{filterNumber}}-{{checkboxNumber}}" class="labelClass">{{ key }} ({{ filter_item['count'] }})</label>
+                      </a>
+                    </div>
+                  {% else %}
+                    <div class="form-item--checkbox__item form-type-checkbox">
+                      <a href="{{ currentPath ~ 'filter=' ~ isolate_filter|url_encode }}">
+                        <input class="equipment-listing-filter" tabindex="-1" type="checkbox" id="filter{{filterNumber}}-{{checkboxNumber}}" name="filter{{filterNumber}}-{{checkboxNumber}}" {{ checked }}>
+                        <label for="filter{{filterNumber}}-{{checkboxNumber}}" class="labelClass">{{ key }} ({{ filter_item['count'] }})</label>
+                      </a>
+                    </div>
+                  {% endif %}
+                {% endfor %}
+              </fieldset>
+            {% endfor %}
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </aside>
+
+  <article class="sample-listing-page__main">
+
+    <header class="sample-listing-page__main-header">
+     <h1>
+          {{ make_name }}
+        <span class="sample-listing-page__main-header-results-number"> ({{ total_item_count }}) {% if total_item_count == 0 %} {{ 'Let’s work on this.' |t  }} {% endif %}  </span>
+      </h1>
+
+      {% if total_item_count == 0 %}
+        <div class="sample-listing-page__no-results-text type-content type-container-2">
+          <b>
+            {% trans %}
+              While we don’t have that available right now — a few changes in your filters and preferences could help us locate the equipment you need. Or if you prefer, feel free to reach out to our expert Sales Team for assistance by filling out this
+            {% endtrans %}
+            <a tabindex="0" href="/sample-equipment/reqsamplet-info"> {{ 'contact form.'|t  }} </a>
+          </b>
+        </div>
+      {% endif %}
+
+      <div class="sample-listing-page__main--header-description type-content type-container-2">
+        <div>
+          {{ make_description|raw }}
+        </div>
+
+      </div>
+      {% if make_description|render|striptags|trim %}
+        <button class="sample-listing-page__main-header-toggle"
+                aria-label="Show More"
+                aria-expanded="false"
+        >
+          {{ 'Show More' |t }}
+        </button>
+      {% endif %}
+
+      {# Displays the active filters by calling search-term-badges-container #}
+      <div class="sample-listing-page__filters-sort-container">
+        <div class="search-term-badge-container">
+          {% set checked = '' %}
+          {% if params  %}
+            {% for key,filter in filter_list %}
+              {% for key,filter_item in filter %}
+                {% set encoded_key = key|replace({ (' & '): ' + '}) %}
+                {% if key in params['filter'] or encoded_key in params['filter'] %}
+                  {% set checked = 'checked' %}
+                  <button aria-label="{{ filter_item['param'] }}" class="search-term-badge more-filter" data-key="{{ filter_item['param'] }}">
+                    {{ key }}
+                  </button>
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% if price_filter is not empty %}
+              <button aria-label="{{ price_filter }}" class="search-term-badge price-filter" data-key="{{ price_filter }}">
+                {{ price_filter }}
+              </button>
+            {% endif %}
+            {% if year_filter is not empty %}
+              {% set checked = 'checked' %}
+              <button aria-label="{{ year_filter }}" class="search-term-badge year-filter" data-key="{{ year_filter }}">
+                {{ year_filter }}
+              </button>
+            {% endif %}
+            {% if model_filter is not empty %}
+              {% set checked = 'checked' %}
+              {% set model_filter = model_filter|replace({ (' + '): ' & '}) %}
+              <button aria-label="{{ model_filter }}" class="search-term-badge model-filter" data-key="{{ model_filter }}">
+                {{ model_filter }}
+              </button>
+            {% endif %}
+            {% if featureCodes_filter is not empty %}
+              {% set checked = 'checked' %}
+              {% set featureCodes_filter = featureCodes_filter|replace({ (' + '): ' & '}) %}
+              <button aria-label="{{ featureCodes_filter }}" class="search-term-badge featureCodes-filter" data-key="{{ featureCodes_filter }}">
+                {{ featureCodes_filter }}
+              </button>
+            {% endif %}
+            {% if (checked ==  'checked') or (price_filter is not empty) %}
+              <button aria-label="clear-all" class="clear-all link-btn link-btn-style--primary link-btn-size--small">
+                {{ 'Clear All' | t }}
+              </button>
+            {% endif %}
+          {% endif %}
+        </div>
+
+        {% if total_item_count > 0 %}
+          <div class="form-select-wrapper">
+            <div class="icon-wrapper sort-list-container">
+              <select  class="sort-filters form-select" aria-label="{{ 'sort filter dropdown' |t }}" >
+                <option value="" disabled="disabled" selected="selected">{{ 'Select Sort Option' |t }}</option>
+                <option value="price_low">{{ 'Price (Low To High)'|t }}</option>
+                <option value="price_high">{{ 'Price (High To Low)'|t }}</option>
+                <option value="year_new">{{ 'Model Year (Newest First)'|t }}</option>
+                <option value="year_old">{{ 'Model Year (Oldest First)'|t }}</option>
+                <option value="distance_near">{{ 'Distance (Closest First)'|t }}</option>
+                <option value="recent">{{ 'Recent Listings First'|t }}</option>
+              </select>
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </header>
+
+    <div class="sample-listing__items">
+      {{ item_cards }}
+    </div>
+
+    {% if total_item_count > 0 %}
+      {% include '@ur_sample_listing/includes/sample-pagination.html.twig' %}
+    {% endif %}
+  </article>
+
+</section>

@@ -1,0 +1,7 @@
+Good morning ,
+
+I have included two sample files , one is twig template and the other one is controller related to twig template . 
+
+In the twig template we created the listing page is basically the product listing page  which has range of filters like model, make, price for the products and it has pagination.
+The twig template will get the fitler data from the controller . In the controller we did bunch of sql queries which will return the list of products based on the user selection . we send the 
+selected filters through the page url parameters. Please ,let me know if you have any questions .

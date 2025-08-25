@@ -1,0 +1,607 @@
+<?php
+
+namespace Drupal\ur_sample_listing\Controller;
+
+use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Component\Utility\Xss;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\Entity\EntityTypeManager;
+use Drupal\Core\Database\Connection;
+use Symfony\Component\HttpFoundation\ReqsampletStack;
+
+/**
+ * Controller lists sample content by category/sales/equipment/{categoy}/{sub-category}/{type}.
+ */
+class sampleMakeController extends ControllerBase {
+  use StringTranslationTrait;
+
+  /**
+   * Holds Drupal\Core\Entity\EntityTypeManager.
+   *
+   * @var entityManager
+   */
+  protected $entityManager;
+
+  /**
+   * Database Connection service.
+   *
+   * @var \Drupal\Core\Database\Connection
+   */
+  protected $dbConnection;
+
+  /**
+   * Holds Symfony\Component\HttpFoundation\ReqsampletStack.
+   *
+   * @var reqsampletStack
+   */
+  protected $reqsampletStack;
+
+  /**
+   * Logger Factory service.
+   *
+   * @var \Drupal\Core\Logger\LoggerChannelFactoryInterface
+   */
+  protected $loggerFactory;
+
+  /**
+   * Holds sampleListGetNavController.
+   *
+   * @var sampleListGetNavController
+   */
+  protected $getNav;
+
+  /**
+   * Create the container for controller.
+   *
+   * @param \Symfony\Component\DependencyInjection\ContainerInterface $container
+   *   Container DependencyInjection.
+   *
+   * @return sampleBranchController|static
+   *   DependencyInjection.
+   */
+  public static function create(ContainerInterface $container) {
+    return new static(
+      $container->get('entity_type.manager'),
+      $container->get('database'),
+      $container->get('reqsamplet_stack'),
+      $container->get('logger.factory'),
+      $container->get('ur_sample_listing.get_nav'),
+    );
+  }
+
+  /**
+   * Final Construct to build DependencyInjection.
+   *
+   * @param Drupal\Core\Entity\EntityTypeManager $entity_manager
+   *   Passing EntityTypeManager.
+   * @param \Drupal\Core\Database\Connection $db_connection
+   *   Database Connection.
+   * @param Symfony\Component\HttpFoundation\ReqsampletStack $reqsamplet_stack
+   *   Passing ReqsampletStack.
+   * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $logger_factory
+   *   Logger Factory.
+   * @param sampleListGetNavController $get_nav
+   *   Get Nav.
+   */
+  final public function __construct(EntityTypeManager $entity_manager, Connection $db_connection, ReqsampletStack $reqsamplet_stack, LoggerChannelFactoryInterface $logger_factory, sampleListGetNavController $get_nav) {
+    $this->entityManager = $entity_manager;
+    $this->dbConnection = $db_connection;
+    $this->reqsampletStack = $reqsamplet_stack;
+    $this->loggerFactory = $logger_factory;
+    $this->getNav = $get_nav;
+  }
+
+  /**
+   * Implements sample listing.
+   */
+  public function list($make) {
+    $set_query = $this->entityManager->getStorage('taxonomy_term');
+    $get_make = $get_make = $set_query->getQuery()
+      ->condition('vid', 'make')
+      ->condition('field_url_alias', $make)
+      ->execute();
+
+    $bypass_route = '/^.+%20.+|.+\s.+$/m';
+    if (!preg_match($bypass_route, $make) && empty($get_make)) {
+      $get_make = $set_query->getQuery()
+        ->condition('vid', 'make')
+        ->condition('name', $make)
+        ->execute();
+    }
+
+    if (empty($get_make) || count($get_make) == 0) {
+      $response = new RedirectResponse('/sales/equipment', 301);
+      $response->send();
+    }
+
+    $make_tid = reset($get_make);
+
+    $make_data = $this->entityManager->getStorage('taxonomy_term')->load($make_tid);
+    $make_name = $make_data->label();
+    $make_description = $make_data->get('description')->value;
+    $make_sample_metadata_description = strip_tags($make_data->get('field_sample_metadata_description')->value);
+
+    // Get all parameters passed in the URL. All sanitized.
+    $params = [];
+    $param_query = $this->reqsampletStack->getCurrentReqsamplet()->query;
+    foreach ($param_query as $key => $param) {
+      $params[Xss::filter($key)] = Xss::filter($param);
+    }
+
+    // Query the Drupal database for full result set.
+    $dataset = self::query($make_tid, $params);
+    $total_item_count = number_format($dataset['count'], 0, '.', ',');
+
+    $nids = [];
+    $nids_pages = [];
+    $item_build = [];
+    $current_item_count = 0;
+    $start_item_number = 0;
+    $end_item_number = 0;
+    $current_page_number = 0;
+    if (!empty($dataset['nids'])) {
+      $nids = $dataset['nids'];
+      $nids_pages = array_chunk($nids, 12);
+
+      // Get the item range on that page.
+      if (isset($params['page'])) {
+        $current_page_number = $params['page'] - 1;
+      }
+      else {
+        $current_page_number = 0;
+      }
+      $current_item_count = count($nids_pages[$current_page_number]);
+
+      // Load the item nodes from the list array.
+      $item_nodes = $this->entityManager->getStorage('node')->loadMultiple($nids_pages[$current_page_number]);
+      // Build the items.
+      $item_build = $this->entityManager->getViewBuilder('node')->viewMultiple($item_nodes, 'carousel_card');
+
+      $start_item_number = ($current_page_number * 12) + 1;
+      $end_item_number = $start_item_number + $current_item_count - 1;
+    }
+
+    /** @var \Drupal\ur_sample_listing\Controller\sampleListGetNavController $service */
+    $service = $this->getNav;
+    $filter_list = $service->buildFilter($dataset);
+
+    $years_list = [];
+    if (isset($dataset['years'])) {
+      $years_list = $dataset['years'];
+    }
+
+    $models_list = [];
+    if (isset($dataset['models'])) {
+      $models_list = $dataset['models'];
+    }
+
+    $featureCodes_list = [];
+    if (isset($dataset['featureCodes'])) {
+      $featureCodes_list = $dataset['featureCodes'];
+    }
+
+    // Get the rendered Nav Block Full.
+    $block = $this->entityManager->getStorage('block')->load('samplenavigationblockfull');
+    $sample_nav_block_full = $this->entityManager->getViewBuilder('block')->view($block);
+
+    if (empty($make_sample_metadata_description)) {
+      $make_sample_metadata_description = $this->t('United Rentals has a large inventory of sample') . ' ' . $make_name . ' ' . $this->t('Equipment for sale. Browse and buy from a wide variety of sample construction equipment for sale at a branch location near you.');
+    }
+    // HTML Head data for custom Meta.
+    $attached['html_head'] = [];
+    $description = [
+      '#tag' => 'meta',
+      '#attributes' => [
+        'name' => 'description',
+        'content' => $make_sample_metadata_description,
+      ],
+    ];
+    $attached['html_head'][] = [$description, 'description'];
+    $price_filter = '';
+    if (isset($params['minPrice'])) {
+      if (isset($params['maxPrice'])) {
+        $price_filter = "$" . number_format($params['minPrice']) . " - $" . (number_format($params['maxPrice']));
+      }
+      else {
+        $price_filter = "$" . number_format($params['minPrice']) . " & Up";
+      }
+    }
+    elseif (isset($params['maxPrice'])) {
+      $price_filter = "$0 - $" . number_format($params['maxPrice']);
+    }
+    $year_filter = '';
+    if (isset($params['year'])) {
+      $year_filter = $params['year'];
+    }
+
+    $model_filter = '';
+    if (isset($params['model'])) {
+      $model_filter = $params['model'];
+    }
+
+    $featureCodes_filter = '';
+    if (isset($params['featureCodes'])) {
+      $featureCodes_filter = $params['featureCodes'];
+    }
+
+    return [
+      '#theme' => 'full_ur_sample_make_listing',
+      '#cache' => ['max-age' => 0],
+      '#category' => 'none',
+      '#make_name' => $make_name,
+      '#make_description' => $make_description,
+      '#item_cards' => $item_build,
+      '#params' => $params,
+      '#years_list' => $years_list,
+      '#models_list' => $models_list,
+      '#featureCodes_list' => $featureCodes_list,
+      '#model_filter' => $model_filter,
+      '#filter_list' => $filter_list,
+      '#price_filter' => $price_filter,
+      '#year_filter' => $year_filter,
+      '#featureCodes_filter' => $featureCodes_filter,
+      '#total_item_count' => $total_item_count,
+      '#current_item_count ' => $current_item_count,
+      '#start_item_number' => $start_item_number,
+      '#end_item_number' => $end_item_number,
+      '#sample_nav_block_full' => $sample_nav_block_full,
+      '#sample_pager' => [
+        'total' => $dataset['count'],
+        'current_page' => $current_page_number,
+        'total_pages' => count($nids_pages),
+      ],
+      '#attached' => $attached,
+
+    ];
+
+  }
+
+  /**
+   * Query the database for sample Items.
+   */
+  public function query($make_tid, $params) {
+    $result_set = [];
+    $result_set['count'] = 0;
+    $result_set['filters'] = [];
+    $years = [];
+    $cat_item = [];
+    $cat_class = [];
+    $filters = [];
+    $models = [];
+    $database = $this->dbConnection;
+    $sample_distance = [];
+    $sql = "SELECT base_table.vid AS vid, base_table.nid AS nid, node__field_make.field_make_target_id AS make,node__field_model_name.field_model_name_value AS model, node__field_year.field_year_value AS field_year, node__field_cat_class.field_cat_class_target_id AS catitem, node__field_branch.field_branch_target_id AS branch
+    FROM
+    {node} base_table
+    INNER JOIN {node_field_data} node_field_data ON node_field_data.nid = base_table.nid
+    INNER JOIN {node__field_equipment_category} node__field_equipment_category ON node__field_equipment_category.entity_id = base_table.nid
+    INNER JOIN {node__field_make} node__field_make ON node__field_make.entity_id = base_table.nid
+    INNER JOIN {node__field_model} node__field_model ON node__field_model.entity_id = base_table.nid
+    INNER JOIN node__field_model_name ON node__field_model.field_model_target_id  = node__field_model_name.entity_id
+    INNER JOIN {node__field_year} node__field_year ON node__field_year.entity_id = base_table.nid
+    INNER JOIN {node__field_price} node__field_price ON node__field_price.entity_id = base_table.nid
+    INNER JOIN {node__field_cat_class} node__field_cat_class ON node__field_cat_class.entity_id = base_table.nid
+    INNER JOIN {node__field_dal_status} node__field_dal_status ON node__field_dal_status.entity_id = base_table.nid
+    INNER JOIN {node__field_branch} node__field_branch on node__field_branch.entity_id = base_table.nid
+    WHERE (node_field_data.status = '1') AND (node_field_data.type = 'sample_equipment') AND (node__field_dal_status.field_dal_status_value = '1') AND (node__field_make.field_make_target_id = '" . $make_tid . "')";
+
+    // Filter by $param.
+    foreach ($params as $type => $param) {
+      // Pass "filter=$var" to query.
+      if ($type === 'filter') {
+        $catClass_nids = [];
+        // Takes care of cases like Electric + IC.
+        $param = str_replace(' + ', ' & ', $param);
+        $param = explode('*', $param);
+        foreach ($param as $item_param) {
+          $term_nids = [];
+          $set_query = $this->entityManager->getStorage('taxonomy_term');
+          $term_queries = $set_query->getQuery()
+            ->condition('vid', 'filters')
+            ->condition('name', $item_param, 'IN')
+            ->execute();
+          foreach ($term_queries as $term_query) {
+            if ($term_query !== NULL) {
+              $set_query = $this->entityManager->getStorage('node');
+              $term_nids = array_merge($term_nids, $set_query->getQuery()
+                ->condition('type', 'item')
+                ->condition('field_filters', $term_query)
+                ->execute());
+            }
+          }
+          $catClass_nids = empty($catClass_nids) ? $term_nids : array_intersect($catClass_nids, $term_nids);
+        }
+        $catClass_string = '';
+        foreach ($catClass_nids as $nid) {
+          $catClass_string .= "'" . $nid . "',";
+        }
+        $catClass_string = rtrim($catClass_string, ',');
+        if (!empty($catClass_nids)) {
+          $sql .= ' AND (node__field_cat_class.field_cat_class_target_id IN (' . $catClass_string . '))';
+        }
+      }
+      // Pass "year=$var" to query.
+      elseif ($type === 'year') {
+        $param = explode(',', $param);
+        $year_string = '';
+        foreach ($param as $year) {
+          $year_string .= "'" . $year . "',";
+        }
+        $year_string = rtrim($year_string, ',');
+        if ($year_string !== '') {
+          $sql .= ' AND (node__field_year.field_year_value IN (' . $year_string . '))';
+        }
+      }
+      // Pass "model=$var" to query.
+      elseif ($type === 'model') {
+        $param = str_replace(' + ', ' & ', $param);
+        $param = explode(',', $param);
+        $model_string = '';
+        foreach ($param as $model) {
+          $model_string .= "'" . $model . "',";
+        }
+        $model_string = rtrim($model_string, ',');
+        if ($model_string !== '') {
+          $sql .= ' AND (node__field_model_name.field_model_name_value IN (' . $model_string . '))';
+        }
+      }
+      // Pass "featureCodes=$var" to query.
+      elseif ($type === 'featureCodes') {
+        $param = str_replace(' + ', ' & ', $param);
+        $param = explode(',', $param);
+        $set_query = $this->entityManager->getStorage('taxonomy_term');
+        $term_query = $set_query->getQuery()
+          ->condition('vid', 'feature_codes')
+          ->condition('name', $param, 'IN')
+          ->execute();
+        $featureCodes_string = '';
+        foreach ($term_query as $term) {
+          $featureCodes_string .= "'" . $term . "',";
+        }
+        $featureCodes_string = rtrim($featureCodes_string, ',');
+        $sql = "SELECT base_table.vid AS vid, base_table.nid AS nid, node__field_make.field_make_target_id AS make,node__field_model_name.field_model_name_value AS model, node__field_year.field_year_value AS field_year,node__field_feature_codes.field_feature_codes_target_id AS featureCodes, node__field_cat_class.field_cat_class_target_id AS catitem, node__field_branch.field_branch_target_id AS branch
+        FROM
+        {node} base_table
+        INNER JOIN {node_field_data} node_field_data ON node_field_data.nid = base_table.nid
+        INNER JOIN {node__field_equipment_category} node__field_equipment_category ON node__field_equipment_category.entity_id = base_table.nid
+        INNER JOIN {node__field_make} node__field_make ON node__field_make.entity_id = base_table.nid
+        INNER JOIN {node__field_model} node__field_model ON node__field_model.entity_id = base_table.nid
+        INNER JOIN node__field_model_name ON node__field_model.field_model_target_id  = node__field_model_name.entity_id
+        INNER JOIN {node__field_year} node__field_year ON node__field_year.entity_id = base_table.nid
+        INNER JOIN {node__field_feature_codes} node__field_feature_codes ON node__field_feature_codes.entity_id = base_table.nid
+        INNER JOIN {node__field_price} node__field_price ON node__field_price.entity_id = base_table.nid
+        INNER JOIN {node__field_cat_class} node__field_cat_class ON node__field_cat_class.entity_id = base_table.nid
+        INNER JOIN {node__field_dal_status} node__field_dal_status ON node__field_dal_status.entity_id = base_table.nid
+        INNER JOIN {node__field_branch} node__field_branch on node__field_branch.entity_id = base_table.nid
+        WHERE (node_field_data.status = '1') AND (node_field_data.type = 'sample_equipment') AND (node__field_dal_status.field_dal_status_value = '1') AND (node__field_make.field_make_target_id = '" . $make_tid . "')
+        AND (node__field_feature_codes.field_feature_codes_target_id IN (" . $featureCodes_string . "))";
+      }
+      // Pass "minPrice=$var" and "maxPrice=$var" to query.
+      elseif ($type === 'minPrice') {
+        if (isset($params['maxPrice'])) {
+          $sql .= ' AND (node__field_price.field_price_value BETWEEN ' . $param . ' AND ' . $params['maxPrice'] . ')';
+          unset($params['maxPrice']);
+        }
+        $sql .= ' AND (node__field_price.field_price_value >= ' . $param . ')';
+      }
+      elseif ($type === 'maxPrice') {
+        if (isset($params['minPrice'])) {
+          $sql .= ' AND (node__field_price.field_price_value BETWEEN ' . $params['minPrice'] . ' AND ' . $param . ')';
+          unset($params['minPrice']);
+        }
+        $sql .= ' AND (node__field_price.field_price_value <= ' . $param . ')';
+      }
+      // Pass Branch Locations to query from "lat=$var, long=$var".
+      elseif ($type === 'lat') {
+        if (!isset($params['distance'])) {
+          $params['distance'] = '50';
+        }
+
+        $branch_sql = "SELECT location_entity.id AS id, SQRT(POW(69.1 * (location_entity__field_latitude.field_latitude_value - " . floatval($param) . "), 2) + POW(69.1 * (" . floatval($params['lng']) . " - location_entity__field_longitude.field_longitude_value) * COS(location_entity__field_latitude.field_latitude_value / 57.3), 2)) AS dist
+        FROM
+        location_entity
+        INNER JOIN location_entity_field_data ON location_entity_field_data.id = location_entity.id
+        INNER JOIN location_entity__field_latitude ON location_entity__field_latitude.entity_id = location_entity.id
+        INNER JOIN location_entity__field_longitude ON location_entity__field_longitude.entity_id = location_entity.id
+        WHERE (location_entity_field_data.type = 'branch')
+        HAVING dist < " . $params['distance'] . "
+        ORDER BY dist";
+
+        $database = $this->dbConnection;
+        $branch_query = $database->query($branch_sql);
+        $branch_string = '';
+        if ($branch_query) {
+          while ($branch_row = $branch_query->fetchAssoc()) {
+            if ($branch_row['id'] != NULL) {
+              $branch_string .= "'" . $branch_row['id'] . "',";
+              $branch_distance[$branch_row['id']] = $branch_row['dist'];
+            }
+          }
+        }
+        $branch_string = rtrim($branch_string, ',');
+        if ($branch_string !== '') {
+          $sql .= ' AND (node__field_branch.field_branch_target_id IN (' . $branch_string . '))';
+        }
+        else {
+          $branch_string = "'999999999999'";
+          $sql .= ' AND (node__field_branch.field_branch_target_id IN (' . $branch_string . '))';
+        }
+      }
+    }
+
+    if (array_key_exists('sort', $params)) {
+      foreach ($params as $type => $param) {
+        if ($param === 'price_low') {
+          $sql .= ' ORDER BY node__field_price.field_price_value  ASC ';
+        }
+        elseif ($param === 'price_high') {
+          $sql .= ' ORDER BY node__field_price.field_price_value  DESC ';
+        }
+        elseif ($param === 'year_new') {
+          $sql .= ' ORDER BY node__field_year.field_year_value  DESC ';
+        }
+        elseif ($param === 'year_old') {
+          $sql .= ' ORDER BY node__field_year.field_year_value ASC ';
+        }
+        elseif ($param === 'recent') {
+          $sql .= ' ORDER BY node_field_data.created DESC ';
+        }
+      }
+    }
+
+    $query = $database->query($sql);
+
+    if ($query) {
+      while ($row = $query->fetchAssoc()) {
+        $result_set['count']++;
+        $result_set['nids'][] = $row['nid'];
+        if (isset($row['branch']) && !empty($branch_distance)) {
+          $sample_distance[$row['nid']] = $branch_distance[$row['branch']];
+        }
+        // Get Years and counts from Select Query.
+        $field_year = $row['field_year'];
+        if (in_array($field_year, $years)) {
+          $result_set['years'][$field_year]++;
+        }
+        else {
+          $years[] = $field_year;
+          $result_set['years'][$field_year] = 1;
+        }
+        // Get Models and counts from Select Query.
+        $re = '/&/m';
+        $field_model = $row['model'];
+        if (in_array($field_model, $models)) {
+          $result_set['models'][$field_model]['count']++;
+          $result_set['models'][$field_model]['param'] = preg_replace($re, '+', $field_model);
+        }
+        else {
+          $models[] = $field_model;
+          $result_set['models'][$field_model]['count'] = 1;
+          $result_set['models'][$field_model]['param'] = preg_replace($re, '+', $field_model);
+        }
+
+        // Get Filters and counts from Select Query.
+        if (in_array($row['catitem'], $cat_item)) {
+          $cat_class[$row['catitem']]['count']++;
+        }
+        else {
+          $cat_sql = "SELECT node.vid AS vid, node.nid AS nid, GROUP_CONCAT(node__field_filters.field_filters_target_id) AS fid
+          FROM
+          node
+          INNER JOIN node_field_data ON node_field_data.nid = node.nid
+          INNER JOIN node__field_filters ON node__field_filters.entity_id = node.nid
+          WHERE node_field_data.nid = '" . $row['catitem'] . "'";
+
+          $cat_query = $database->query($cat_sql);
+
+          if ($cat_query) {
+            while ($cat_row = $cat_query->fetchAssoc()) {
+              if ($cat_row['fid'] != NULL) {
+                $cat_class[$row['catitem']]['count'] = 1;
+                $cat_item[] = $row['catitem'];
+                $cat_class[$row['catitem']]['fid'] = $cat_row['fid'];
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Get Feature Codes list.
+    $re = '/&/m';
+    if (array_key_exists('featureCodes', $params)) {
+      $field_featureCodes = $params['featureCodes'];
+      $result_set['featureCodes'][$field_featureCodes]['count'] = 1;
+      $result_set['featureCodes'][$field_featureCodes]['param'] = preg_replace($re, '+', $field_featureCodes);
+    }
+    else {
+      $featureCodes_sql = "SELECT DISTINCT name
+    FROM
+    taxonomy_term_field_data
+    INNER JOIN  node__field_feature_codes ON node__field_feature_codes.field_feature_codes_target_id = taxonomy_term_field_data.tid";
+      $database = $this->dbConnection;
+      $featureCodes_query = $database->query($featureCodes_sql);
+      if ($featureCodes_query) {
+        while ($row = $featureCodes_query->fetchAssoc()) {
+          $field_featureCodes = $row['name'];
+          if (isset($field_featureCodes)) {
+            $featureCodes[] = $field_featureCodes;
+            $result_set['featureCodes'][$field_featureCodes]['count'] = 1;
+            $result_set['featureCodes'][$field_featureCodes]['param'] = preg_replace($re, '+', $field_featureCodes);
+          }
+        }
+      }
+    }
+
+    foreach ($cat_class as $cat) {
+      $fids = explode(',', $cat['fid']);
+      foreach ($fids as $fid) {
+        if (empty($filters[$fid])) {
+          $filters[$fid] = $cat['count'];
+        }
+        else {
+          $filters[$fid] += $cat['count'];
+        }
+      }
+    }
+    $result_set['filters'] = $filters;
+
+    // Sort Year Keys by decending year.
+    if (isset($result_set['years'])) {
+      krsort($result_set['years'], 1);
+    }
+
+    // Sort Models  by ascending order.
+    if (isset($result_set['models'])) {
+      ksort($result_set['models'], 2);
+    }
+
+    // Sort Feature Codes Key => Value pairs by Key alphabetically.
+    if (isset($result_set['featureCodes'])) {
+      ksort($result_set['featureCodes'], 2);
+    }
+
+    // Sort sample Items by Distance.
+    if (count($sample_distance) >= 1 && (!array_key_exists('sort', $params) || in_array('distance_near', $params, TRUE))) {
+      asort($sample_distance);
+      array_keys($sample_distance);
+      $result_set['nids'] = array_keys($sample_distance);
+    }
+
+    return($result_set);
+  }
+
+  /**
+   * Get Title for PLP listing pages.
+   */
+  public function getTitle($make) {
+    $set_query = $this->entityManager->getStorage('taxonomy_term');
+    $get_make = $set_query->getQuery()
+      ->condition('vid', 'make')
+      ->condition('field_url_alias', $make)
+      ->execute();
+
+    if (empty($get_make)) {
+      $get_make = $set_query->getQuery()
+        ->condition('vid', 'make')
+        ->condition('name', $make)
+        ->execute();
+    }
+
+    $make_tid = reset($get_make);
+
+    $make_data = $this->entityManager->getStorage('taxonomy_term')->load($make_tid);
+    $make_sample_metadata_title = $make_data->get('field_sample_metadata_title')->value;
+    if (!empty($make_sample_metadata_title)) {
+      $title = $make_sample_metadata_title;
+    }
+    else {
+      $title = $this->t('sample') . ' ' . $make_data->label() . ' ' . $this->t('Equipment For Sale');
+    }
+    return $title;
+  }
+
+}
